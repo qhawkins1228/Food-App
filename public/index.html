@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>USDA Food Database</title>
+  <link rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
+        crossorigin="anonymous" />
+  <style>
+    body { background: #f8f9fa; }
+    .navbar-brand { font-weight: 700; letter-spacing: .5px; }
+    .stat-card { border: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.07); }
+    .stat-card .card-body { padding: 1.25rem 1.5rem; }
+    .stat-value { font-size: 1.8rem; font-weight: 700; color: #198754; }
+    .stat-label { font-size: .85rem; color: #6c757d; margin: 0; }
+    .section-card { border: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.07); margin-bottom: 1.5rem; }
+    .section-card .card-header {
+      background: #fff;
+      border-bottom: 1px solid #e9ecef;
+      border-radius: 12px 12px 0 0 !important;
+      font-weight: 600;
+      padding: .85rem 1.25rem;
+    }
+    #progress-bar-wrap { display: none; }
+    table { font-size: .88rem; }
+    thead th { background: #f1f3f5; position: sticky; top: 0; z-index: 1; }
+    tbody tr { cursor: pointer; transition: background .12s; }
+    tbody tr:hover { background: #e8f5e9; }
+    .badge-type { font-size: .72rem; }
+    #nutrient-table td, #nutrient-table th { font-size: .82rem; }
+    .pagination { flex-wrap: wrap; }
+    #ingest-log {
+      background: #1e1e2e; color: #cdd6f4; font-size: .78rem;
+      height: 140px; overflow-y: auto; border-radius: 8px;
+      padding: .6rem .9rem; font-family: monospace;
+      display: none;
+    }
+    .log-line { margin: 0; white-space: pre-wrap; }
+    .log-line.err { color: #f38ba8; }
+    .log-line.ok  { color: #a6e3a1; }
+  </style>
+</head>
+<body>
+
+<!-- ── Navbar ── -->
+<nav class="navbar navbar-dark bg-dark px-3">
+  <span class="navbar-brand">🥦 USDA Food Database</span>
+  <span class="text-secondary" id="nav-status" style="font-size:.82rem"></span>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+
+  <!-- ── Stats Row ── -->
+  <div class="row g-3 mb-4" id="stats-row">
+    <div class="col-6 col-md-3">
+      <div class="card stat-card h-100">
+        <div class="card-body">
+          <div class="stat-value" id="s-total">–</div>
+          <p class="stat-label">Total Foods</p>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card stat-card h-100">
+        <div class="card-body">
+          <div class="stat-value" id="s-nutrients">–</div>
+          <p class="stat-label">Nutrient Records</p>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card stat-card h-100">
+        <div class="card-body">
+          <div class="stat-value" id="s-db">–</div>
+          <p class="stat-label">Database Size (MB)</p>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card stat-card h-100">
+        <div class="card-body">
+          <div class="stat-value text-warning" id="s-ingest">–</div>
+          <p class="stat-label">Ingest Status</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-4">
+
+    <!-- ── Left column: Ingest + Search ── -->
+    <div class="col-12 col-xl-4">
+
+      <!-- Ingest Panel -->
+      <div class="card section-card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          Data Ingestion
+          <span class="badge bg-secondary" id="ingest-badge">idle</span>
+        </div>
+        <div class="card-body">
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="api-key">USDA API Key</label>
+            <input id="api-key" class="form-control form-control-sm font-monospace"
+                   placeholder="DEMO_KEY  (get a free key at fdc.nal.usda.gov)" />
+            <div class="form-text">
+              <a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank">Get a free API key</a>
+              — DEMO_KEY is limited to ~30 req/hr.
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <label class="form-label fw-semibold">Data Types to Ingest</label>
+            <div id="dtype-checks"></div>
+          </div>
+
+          <div id="progress-bar-wrap" class="mb-3">
+            <div class="d-flex justify-content-between mb-1" style="font-size:.8rem">
+              <span id="prog-label">–</span>
+              <span id="prog-count">–</span>
+            </div>
+            <div class="progress" style="height:10px">
+              <div id="prog-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success"
+                   style="width:0%"></div>
+            </div>
+          </div>
+
+          <div class="d-flex gap-2">
+            <button id="btn-start" class="btn btn-success btn-sm flex-grow-1" onclick="startIngest()">
+              ▶ Start Ingestion
+            </button>
+            <button id="btn-stop" class="btn btn-outline-danger btn-sm" onclick="stopIngest()" disabled>
+              ◼ Stop
+            </button>
+          </div>
+
+          <div id="ingest-log" class="mt-3"></div>
+        </div>
+      </div>
+
+      <!-- Search Panel -->
+      <div class="card section-card">
+        <div class="card-header">Search Foods</div>
+        <div class="card-body">
+          <div class="mb-2">
+            <input id="q-search" class="form-control form-control-sm"
+                   placeholder="Search description…" oninput="debouncedSearch()" />
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <select id="q-dtype" class="form-select form-select-sm" onchange="searchFoods()">
+                <option value="">All types</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <input id="q-brand" class="form-control form-control-sm"
+                     placeholder="Brand…" oninput="debouncedSearch()" />
+            </div>
+          </div>
+          <div class="mb-2">
+            <input id="q-category" class="form-control form-control-sm"
+                   placeholder="Food category…" oninput="debouncedSearch()" />
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            <label class="form-label mb-0" style="font-size:.8rem;white-space:nowrap">Per page:</label>
+            <select id="q-limit" class="form-select form-select-sm w-auto" onchange="searchFoods()">
+              <option>25</option><option selected>50</option>
+              <option>100</option><option>200</option>
+            </select>
+            <button class="btn btn-primary btn-sm ms-auto" onclick="searchFoods()">Search</button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /left col -->
+
+    <!-- ── Right column: Results ── -->
+    <div class="col-12 col-xl-8">
+      <div class="card section-card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <span>Results <span class="text-muted fw-normal" id="result-count"></span></span>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive" style="max-height:65vh;overflow-y:auto">
+            <table class="table table-hover mb-0">
+              <thead>
+                <tr>
+                  <th>FDC ID</th>
+                  <th>Description</th>
+                  <th>Type</th>
+                  <th>Category</th>
+                  <th>Brand</th>
+                </tr>
+              </thead>
+              <tbody id="food-tbody">
+                <tr><td colspan="5" class="text-center text-muted py-4">
+                  Use the search panel to find foods, or start ingestion to load data.
+                </td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card-footer bg-white border-top-0 pt-2">
+          <nav><ul class="pagination pagination-sm mb-0" id="pagination"></ul></nav>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /row -->
+</div><!-- /container -->
+
+<!-- ── Food Detail Modal ── -->
+<div class="modal fade" id="food-modal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modal-title">Food Detail</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+
+        <!-- Meta -->
+        <div class="row g-2 mb-3" id="modal-meta"></div>
+
+        <!-- Ingredients -->
+        <div id="modal-ingredients-wrap" class="mb-3" style="display:none">
+          <h6 class="fw-bold">Ingredients</h6>
+          <p id="modal-ingredients" class="text-muted" style="font-size:.85rem"></p>
+        </div>
+
+        <!-- Nutrients -->
+        <h6 class="fw-bold">Nutrients</h6>
+        <div class="table-responsive">
+          <table class="table table-sm table-striped" id="nutrient-table">
+            <thead>
+              <tr><th>Nutrient</th><th>Amount</th><th>Unit</th></tr>
+            </thead>
+            <tbody id="nutrient-tbody">
+              <tr><td colspan="3" class="text-muted">No nutrient data.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+      </div>
+      <div class="modal-footer">
+        <a id="modal-usda-link" href="#" target="_blank" class="btn btn-outline-secondary btn-sm">
+          View on USDA FDC ↗
+        </a>
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"
+        crossorigin="anonymous"></script>
+<script>
+// ── State ────────────────────────────────────────────────────────────────────
+const DATA_TYPES = ['Foundation', 'SR Legacy', 'Survey (FNDDS)', 'Branded'];
+let currentPage  = 1;
+let searchTimer  = null;
+let ingestTimer  = null;
+let foodModal    = null;
+
+const TYPE_COLORS = {
+  'Foundation':     'success',
+  'SR Legacy':      'primary',
+  'Survey (FNDDS)': 'warning',
+  'Branded':        'secondary',
+};
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  foodModal = new bootstrap.Modal(document.getElementById('food-modal'));
+
+  // Build data-type checkboxes
+  const wrap = document.getElementById('dtype-checks');
+  DATA_TYPES.forEach(dt => {
+    const id = 'chk-' + dt.replace(/\s/g,'_');
+    wrap.insertAdjacentHTML('beforeend', `
+      <div class="form-check form-check-inline">
+        <input class="form-check-input" type="checkbox" id="${id}" value="${dt}" checked>
+        <label class="form-check-label" style="font-size:.82rem" for="${id}">${dt}</label>
+      </div>`);
+  });
+
+  // Populate data-type filter dropdown
+  const sel = document.getElementById('q-dtype');
+  DATA_TYPES.forEach(dt => sel.insertAdjacentHTML('beforeend',
+    `<option value="${dt}">${dt}</option>`));
+
+  loadStats();
+  setInterval(loadStats,   10_000);
+  setInterval(pollIngest,   5_000);
+});
+
+// ── Stats ────────────────────────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const s = await get('/api/stats');
+    document.getElementById('s-total').textContent     = s.totalFoods.toLocaleString();
+    document.getElementById('s-nutrients').textContent = s.totalNutrients.toLocaleString();
+    document.getElementById('s-db').textContent        = s.dbSizeMb;
+  } catch (_) {}
+}
+
+// ── Ingestion ─────────────────────────────────────────────────────────────────
+async function startIngest() {
+  const apiKey    = document.getElementById('api-key').value.trim() || 'DEMO_KEY';
+  const dataTypes = [...document.querySelectorAll('#dtype-checks input:checked')].map(c => c.value);
+  if (!dataTypes.length) { alert('Select at least one data type.'); return; }
+
+  log(`Starting ingestion (${dataTypes.join(', ')}) with key: ${apiKey === 'DEMO_KEY' ? 'DEMO_KEY' : '***'}`, 'ok');
+  try {
+    await post('/api/ingest/start', { apiKey, dataTypes });
+    document.getElementById('btn-start').disabled = true;
+    document.getElementById('btn-stop').disabled  = false;
+    document.getElementById('progress-bar-wrap').style.display = 'block';
+    document.getElementById('ingest-log').style.display = 'block';
+    if (!ingestTimer) ingestTimer = setInterval(pollIngest, 4000);
+    pollIngest();
+  } catch (err) {
+    log(err.message, 'err');
+  }
+}
+
+async function stopIngest() {
+  await post('/api/ingest/stop', {});
+  log('Stop signal sent.', 'ok');
+}
+
+async function pollIngest() {
+  try {
+    const status = await get('/api/ingest/status');
+    updateIngestUI(status);
+  } catch (_) {}
+}
+
+function updateIngestUI(s) {
+  const badge = document.getElementById('ingest-badge');
+  const sCard = document.getElementById('s-ingest');
+
+  if (s.isIngesting) {
+    badge.className = 'badge bg-success';
+    badge.textContent = `ingesting – ${s.currentDataType ?? '…'}`;
+    sCard.textContent  = 'Running';
+    sCard.className    = 'stat-value text-success';
+    document.getElementById('btn-start').disabled = true;
+    document.getElementById('btn-stop').disabled  = false;
+    document.getElementById('nav-status').textContent = `⟳ Ingesting ${s.currentDataType ?? ''}`;
+  } else {
+    badge.className = 'badge bg-secondary';
+    badge.textContent = 'idle';
+    sCard.textContent  = 'Idle';
+    sCard.className    = 'stat-value text-muted';
+    document.getElementById('btn-start').disabled = false;
+    document.getElementById('btn-stop').disabled  = true;
+    document.getElementById('nav-status').textContent = '';
+    if (ingestTimer) { clearInterval(ingestTimer); ingestTimer = null; }
+  }
+
+  // Progress bars from the most-recent running/paused data type
+  const active = s.progress?.find(p => p.status === 'running') ||
+                 s.progress?.find(p => p.status === 'paused');
+  if (active) {
+    document.getElementById('prog-label').textContent = active.data_type;
+    document.getElementById('prog-count').textContent = `${(active.items_fetched ?? 0).toLocaleString()} foods`;
+    document.getElementById('progress-bar-wrap').style.display = 'block';
+  }
+
+  // Per-type log lines
+  s.progress?.forEach(p => {
+    if (p.status === 'error') log(`[${p.data_type}] Error: ${p.error_message}`, 'err');
+    if (p.status === 'completed') log(`[${p.data_type}] Completed (${p.items_fetched?.toLocaleString()} foods)`, 'ok');
+  });
+}
+
+function log(msg, cls = '') {
+  const el = document.getElementById('ingest-log');
+  el.style.display = 'block';
+  const line = document.createElement('p');
+  line.className = `log-line ${cls}`;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ── Search ───────────────────────────────────────────────────────────────────
+function debouncedSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(searchFoods, 350);
+}
+
+async function searchFoods(page = 1) {
+  currentPage = page;
+  const params = new URLSearchParams({
+    page,
+    limit: document.getElementById('q-limit').value,
+    q:        document.getElementById('q-search').value.trim(),
+    dataType: document.getElementById('q-dtype').value,
+    category: document.getElementById('q-category').value.trim(),
+    brand:    document.getElementById('q-brand').value.trim(),
+  });
+  // Remove empty params
+  [...params.keys()].forEach(k => { if (!params.get(k)) params.delete(k); });
+
+  try {
+    const data = await get('/api/foods?' + params);
+    renderResults(data);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function renderResults(data) {
+  const tbody = document.getElementById('food-tbody');
+  document.getElementById('result-count').textContent =
+    `– ${data.total.toLocaleString()} results`;
+
+  if (!data.foods.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">No foods found.</td></tr>';
+    document.getElementById('pagination').innerHTML = '';
+    return;
+  }
+
+  tbody.innerHTML = data.foods.map(f => `
+    <tr onclick="showFood(${f.fdc_id})">
+      <td class="text-muted">${f.fdc_id}</td>
+      <td>${esc(f.description)}</td>
+      <td><span class="badge badge-type bg-${TYPE_COLORS[f.data_type] ?? 'secondary'}">${esc(f.data_type ?? '')}</span></td>
+      <td>${esc(f.food_category ?? '')}</td>
+      <td>${esc(f.brand_owner ?? '')}</td>
+    </tr>`).join('');
+
+  renderPagination(data.page, data.pages);
+}
+
+function renderPagination(page, pages) {
+  const ul = document.getElementById('pagination');
+  if (pages <= 1) { ul.innerHTML = ''; return; }
+
+  const range = [];
+  const delta = 2;
+  for (let i = Math.max(1, page - delta); i <= Math.min(pages, page + delta); i++) range.push(i);
+  if (range[0] > 2)      range.unshift('…', 1);
+  else if (range[0] > 1) range.unshift(1);
+  if (range.at(-1) < pages - 1) range.push('…', pages);
+  else if (range.at(-1) < pages) range.push(pages);
+
+  ul.innerHTML = [
+    `<li class="page-item ${page===1?'disabled':''}">
+       <a class="page-link" href="#" onclick="searchFoods(${page-1});return false">‹</a></li>`,
+    ...range.map(p => typeof p === 'number'
+      ? `<li class="page-item ${p===page?'active':''}">
+           <a class="page-link" href="#" onclick="searchFoods(${p});return false">${p}</a></li>`
+      : `<li class="page-item disabled"><span class="page-link">${p}</span></li>`),
+    `<li class="page-item ${page===pages?'disabled':''}">
+       <a class="page-link" href="#" onclick="searchFoods(${page+1});return false">›</a></li>`,
+  ].join('');
+}
+
+// ── Food Detail Modal ─────────────────────────────────────────────────────────
+async function showFood(fdcId) {
+  try {
+    const food = await get(`/api/foods/${fdcId}`);
+    document.getElementById('modal-title').textContent = food.description;
+    document.getElementById('modal-usda-link').href =
+      `https://fdc.nal.usda.gov/fdc-app.html#/food-details/${fdcId}/nutrients`;
+
+    // Meta badges
+    const meta = [
+      ['FDC ID',       food.fdc_id],
+      ['Type',         food.data_type],
+      ['Category',     food.food_category],
+      ['Brand',        food.brand_owner || food.brand_name],
+      ['Published',    food.publication_date],
+      ['Serving size', food.serving_size ? `${food.serving_size} ${food.serving_size_unit ?? ''}` : null],
+    ].filter(([,v]) => v);
+
+    document.getElementById('modal-meta').innerHTML = meta.map(([k,v]) => `
+      <div class="col-6 col-md-4 col-lg-3">
+        <div class="border rounded p-2 h-100" style="font-size:.8rem">
+          <div class="text-muted">${k}</div>
+          <div class="fw-semibold">${esc(String(v))}</div>
+        </div>
+      </div>`).join('');
+
+    // Ingredients
+    const ingWrap = document.getElementById('modal-ingredients-wrap');
+    if (food.ingredients) {
+      document.getElementById('modal-ingredients').textContent = food.ingredients;
+      ingWrap.style.display = 'block';
+    } else { ingWrap.style.display = 'none'; }
+
+    // Nutrients
+    const ntbody = document.getElementById('nutrient-tbody');
+    if (food.nutrients?.length) {
+      ntbody.innerHTML = food.nutrients.map(n => `
+        <tr>
+          <td>${esc(n.name ?? '')}</td>
+          <td>${n.amount != null ? n.amount : '–'}</td>
+          <td>${esc(n.unit_name ?? '')}</td>
+        </tr>`).join('');
+    } else {
+      ntbody.innerHTML = '<tr><td colspan="3" class="text-muted">No nutrient data stored.</td></tr>';
+    }
+
+    foodModal.show();
+  } catch (err) {
+    alert('Could not load food: ' + err.message);
+  }
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+async function get(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.json()).error ?? r.statusText);
+  return r.json();
+}
+
+async function post(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error((await r.json()).error ?? r.statusText);
+  return r.json();
+}
+
+function esc(str) {
+  return String(str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+}
+</script>
+</body>
+</html>
